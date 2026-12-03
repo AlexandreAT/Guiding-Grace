@@ -7,6 +7,8 @@
 **Data da especificação:** 06/10/2026.  
 **Revisão técnica:** 07/10/2026 — ver seção 1.2; quando houver conflito, a 1.2 prevalece.
 
+**Atualização operacional — 03/12/2026:** o Qwen3 30B A3B FP8 citado neste plano foi descontinuado em 20/11/2026. O Gideon agora usa `@cf/google/gemma-4-26b-a4b-it`, mantendo a arquitetura e os prompts. Para modelo, parâmetros, consumo, validação e rollback atuais, prevalece a [seção 7.5 do guia técnico](GUIDING_GRACE_PROJECT_GUIDE.md#75-recuperação-do-gideon--03122026). Referências ao Qwen abaixo documentam a decisão histórica; não devem ser copiadas para novas configurações.
+
 ---
 
 # 1. Instrução principal ao agente

@@ -12,7 +12,7 @@
   "vars": {
     // Origens que podem chamar o Worker (separadas por vírgula): o site no Netlify e o dev local
     "ALLOWED_ORIGINS": "https://guidinggrace.netlify.app,http://localhost:5173,http://localhost:4173",
-    "GIDEON_MODEL": "@cf/qwen/qwen3-30b-a3b-fp8"
+    "GIDEON_MODEL": "@cf/google/gemma-4-26b-a4b-it"
   },
   // Até 15 perguntas por minuto por IP: folga para IPs compartilhados (4G, Wi-Fi de casa ou faculdade);
   // sem custo extra no plano Free (no wrangler dev é simulado)

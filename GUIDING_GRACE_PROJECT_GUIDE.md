@@ -277,7 +277,7 @@ npm run dev                                 # terminal 2: site em http://localho
 Antes de rodar, copie `.env.example` para `.env.local` e `worker/.dev.vars.example` para `worker/.dev.vars` (os dois já trazem os valores de desenvolvimento, inclusive as chaves de teste do Turnstile).
 
 - Abra o site por `http://localhost:5173`; pelo `127.0.0.1` o Worker recusa a origem (CORS);
-- Mesmo em desenvolvimento, as respostas da IA consomem a cota gratuita diária da conta (10.000 Neurons; cerca de 7 a 8 por resposta, somando interpretação e redação);
+- Mesmo em desenvolvimento, as respostas da IA consomem a cota gratuita diária da conta (10.000 Neurons). Com Gemma 4, uma pergunta curta sobre Blaidd consumiu cerca de 34 Neurons, somando interpretação e redação; histórico, trechos e tamanho da resposta mudam esse valor (ver seção 7.5);
 - A conta Cloudflare precisa ter um subdomínio `workers.dev` (criado uma vez, no primeiro Worker publicado);
 - Qualquer conta Cloudflare serve para desenvolver: a IA local usa a cota gratuita da conta logada, e nada local depende da conta de produção;
 - No Windows, clone numa pasta pouco profunda (ex.: `C:\Projetos\Guiding-Grace`). O `wrangler dev` cria arquivos com caminhos longos dentro de `worker/.wrangler` e, acima do limite de 260 caracteres do Windows, o limite por IP falha com "internal error";
@@ -294,6 +294,63 @@ Publicação pela conta do projeto: o Netlify publica sozinho a cada push no `ma
 - **O conteúdo vai nos dois deploys.** Ao mudar o guia, publique o site **e** o Worker. Enquanto as versões forem diferentes, o Worker responde `index_version_mismatch` e o site usa o modo local (sem resposta errada, só sem IA).
 
 Em um fork, publique com a sua própria conta: rode `npm run worker:deploy` (cria `guiding-grace-gideon.<seu-subdominio>.workers.dev`), troque a origem do Netlify em `ALLOWED_ORIGINS`, crie o seu widget do Turnstile e cadastre as duas variáveis no seu site do Netlify.
+
+## 7.5. Recuperação do Gideon — 03/12/2026
+
+O modelo `@cf/qwen/qwen3-30b-a3b-fp8` foi retirado em 20/11/2026. A [Cloudflare documenta HTTP 410 / erro 5028](https://developers.cloudflare.com/changelog/post/2026-11-05-planned-model-deprecations/) para chamadas a ele; uma chamada autenticada de disponibilidade confirmou HTTP 410. A configuração publicada ainda apontava para esse modelo; antes da correção, uma pergunta real no site retornou `503 ai_unavailable` e o navegador mostrou os trechos locais. O `/health` continuava respondendo, pois só verifica o Worker e o índice, sem gerar texto.
+
+O modelo atual é **`@cf/google/gemma-4-26b-a4b-it`**, configurado em `worker/wrangler.jsonc`. O catálogo autenticado da Cloudflare disponibilizou esse modelo sem a propriedade `require_workers_paid`; o painel da conta confirmou **Gratuito / US$ 0 / Plano atual**. Não foram alterados plano, cobrança ou serviços.
+
+### Escolha e consumo
+
+Comparação consultada em 03/12/2026. Neurons por milhão de tokens, sem pressupor cache; valores da [tabela oficial de preços](https://developers.cloudflare.com/workers-ai/platform/pricing/).
+
+| Modelo | Entrada / saída (Neurons por milhão) | Decisão |
+|---|---|---|
+| Qwen3 30B A3B FP8 (anterior) | 4.625 / 30.475 | Descontinuado; referência histórica de consumo |
+| **Gemma 4 26B A4B IT** | **9.091 / 27.273** | Escolhido: substituto recomendado, disponível no Free, raciocínio desativável, boa resposta em português nos testes |
+| Qwen 3.8 27B | 40.909 / 290.909 | Sem exigência de Paid no catálogo consultado, mas muito mais caro em Neurons e com outra configuração de raciocínio |
+| DeepSeek V4.1 Flash 1017 | 27.273 / 109.091 | Descartado: `require_workers_paid=true` no catálogo autenticado |
+| GLM 5.3 | 127.273 / 400.000 | Descartado: `require_workers_paid=true` e raciocínio obrigatório |
+| GLM 4.7 Flash | 5.500 / 36.400 | Alternativa econômica; não foi testada por inferência nesta recuperação |
+
+O Gemma tem [contexto de 256.000 tokens](https://developers.cloudflare.com/workers-ai/models/gemma-4-26b-a4b-it/), bem acima do contexto limitado pelo Gideon. A escolha favorece aderência às instruções, português e consumo moderado. Os testes confirmaram adequação ao projeto, não superioridade geral sobre o modelo antigo: ele já estava indisponível para comparação. Nenhum modelo tem garantia de permanência no catálogo; conferir os avisos da Cloudflare antes de futuras trocas.
+
+Na chamada autenticada de teste sobre Blaidd, a interpretação usou 1.456 tokens de entrada e 29 de saída (14,03 Neurons); a redação, 2.035 de entrada e 38 de saída (19,54 Neurons). Total: **33,56 Neurons**. A franquia de 10.000 permitiria aproximadamente **297 perguntas desse mesmo tamanho**, se não houvesse outro consumo na conta. Isso é uma estimativa, não uma quantidade garantida. O Gemma gasta mais na entrada que o Qwen antigo e um pouco menos na saída.
+
+O plano Free interrompe inferências ao esgotar a alocação, sem cobrança automática. A cota renova às 00:00 UTC (21:00 em São Paulo). O tratamento existente de `4006` continua devolvendo `ai_quota_exceeded` com `retryAt`; o navegador usa o motor local e evita novas chamadas até a renovação. O limite do projeto continua em 15 perguntas por minuto por IP; cada pergunta pode fazer duas inferências. Os [limites de Workers AI](https://developers.cloudflare.com/workers-ai/platform/limits/) também se aplicam a testes locais.
+
+### Adaptações e preservação
+
+- O provider usa `max_completion_tokens` e `chat_template_kwargs.enable_thinking=false` para Gemma, conforme o [schema oficial](https://developers.cloudflare.com/workers-ai/models/gemma-4-26b-a4b-it/sync-input.json). Mantém temperatura 0,2, saídas de 140/380/800 tokens e prazos de 6/12 segundos. Não se usa `/no_think`, específico da integração anterior.
+- A resposta é lida de `choices[0].message.content`; o formato legado `response` continua aceito. `reasoning_content` não é exibido. Não há ferramentas nem pesquisa na internet.
+- O teste real revelou citações agrupadas (`[1, 2]`). O provider as converte para `[1] [2]` antes do validador existente. Isso preserva todas as fontes e não torna índices inexistentes válidos.
+- O timer é limpo após sucesso ou erro. O prazo limita a espera do Gideon; não garante o cancelamento de uma inferência já iniciada na Cloudflare. Não foram acrescentadas tentativas automáticas que multipliquem o consumo.
+- Prompts, persona, interpretação da conversa, resposta completa, busca, base de conhecimento, Progress Guard, validação de nomes/números/citações, links de mapa/Compêndio e contratos permanecem iguais. Turnstile, CORS, rate limiting, secrets e fallback também foram preservados.
+
+### Validação e publicação
+
+Os **147 testes automatizados passaram (17 arquivos)**; serviços externos são simulados e não consomem Neurons. As regressões do provider cobrem parâmetros, formatos, citações agrupadas, pensamento separado, erros e timeout. As do endpoint cobrem o caminho completo com Turnstile simulado, CORS, rate limit, ausência de secret/token, corpo inválido, índice divergente, cota esgotada em cada etapa e distinção entre `ai` e `local`. Também passaram `npm run lint`, `npm run worker:typecheck`, `npm run build` e `npm run content:check`. A busca manteve Recall@1 de 89,7% e Recall@3 de 100% em 58 perguntas. O conteúdo tem 13 pendências editoriais preexistentes, sem erros de validação.
+
+Uma amostra curta também usou o modelo real pela API autenticada, com `answerQuestion`, prompts e filtros do projeto: Blaidd e tentativa de inventar 99.999 runas produziram respostas fundamentadas; Nokron e capital de Portugal ficaram em `local/not_covered`; “Onde ele fica?” ficou em `local/clarify`. Uma interpretação de Nokron ultrapassou os 6 segundos e o motor continuou com a pergunta original, como previsto. Esses testes não passaram pelo endpoint público nem substituem o teste de navegador.
+
+O deploy do Worker foi feito com `npm run worker:deploy`, após build, lint, testes, verificação de tipos e `wrangler deploy --dry-run`. Configuração e secret foram conferidas depois da publicação. A versão publicada é `c7babacf-1de0-4cf4-a9ac-da50e6e8a0c2`; índice `31f0889b`.
+
+No site público, com Turnstile real intacto, “Onde encontro Blaidd?” passou de `503 ai_unavailable` antes do deploy para **`200 / answered / mode: ai`**, em 4.986 ms. Texto: “Blaidd encontra-se nas ruínas de Limgrave (Base). Ao se aproximar do local, um uivo poderá ser ouvido.” A resposta trouxe as duas fontes e ações para mapa e Compêndio; o navegador registrou `answeredByAi: true`. Portanto, houve geração real, não apenas health check nem fallback.
+
+A continuação “Me explica melhor como encontro ele.” também retornou `200 / mode: ai`, em 5.863 ms. O modelo resolveu “ele” como Blaidd e explicou o uivo, o gesto ensinado por Kale, o retorno às ruínas e a invocação contra Darriwil, em parágrafos com quatro fontes do projeto. Esses dois tempos são observações pontuais, não um benchmark ou garantia de latência.
+
+O frontend não precisa ser republicado: nenhum arquivo dele ou da base compartilhada mudou. Para versionar esta correção em `master` sem disparar um deploy desnecessário do Netlify, usar `[skip netlify]` na mensagem do commit, conforme a [documentação do Netlify](https://docs.netlify.com/deploy/manage-deploys/manage-deploys-overview/#skip-a-deploy).
+
+### Rollback
+
+A versão anterior registrada é `30a0d064-72f1-4f8a-8be4-f38a12caece7`. Para reverter o Worker, executar em `worker/`:
+
+```bash
+npx wrangler rollback 30a0d064-72f1-4f8a-8be4-f38a12caece7
+```
+
+Isso restaura também o Qwen descontinuado e, portanto, o fallback local; não recupera geração por IA. Para conservar a IA funcionando, prefira corrigir o provider e publicar novamente mantendo o Gemma. Não recriar secrets nem alterar planos para realizar rollback.
 
 ---
 
